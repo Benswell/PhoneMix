@@ -48,7 +48,7 @@ internal sealed partial class MainForm
         DoubleBuffered = true;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(516, 516);
+        ClientSize = new Size(516, 564);
         var section = Face(11, true);
         var small = Face(9.25f);
         var action = Face(10, true);
@@ -116,6 +116,13 @@ internal sealed partial class MainForm
         hotKey.Font = regular;
         Place(hotKey,28,458,460,45,"快捷静音     Ctrl + Shift + F9");
         hotKey.CheckedChanged += (_,_)=>{ SaveOptions(); UpdateShortcut(); };
+        batterySwitch.Font = regular;
+        batterySwitch.Checked = preferences.RefreshBattery;
+        Place(batterySwitch,28,506,460,45,BatteryTitle);
+        batterySwitch.AccessibleName = BatteryTitle;
+        BatteryLabel(batterySwitch.Checked ? "等待连接" : "每 10 分钟");
+        batterySwitch.CheckedChanged += (_,_)=>{ SaveOptions(); StartBattery(); };
+        batteryTimer.Tick += ReadBattery;
 
         foreach (var strip in new[] {menu,picker})
         {
@@ -252,7 +259,8 @@ internal sealed partial class MainForm
         g.DrawLine(line,41,336,474,336);
         FlatAction.DrawGlyph(g,Glyph.Output,41,358,19,Muted);
         g.DrawLine(line,28,456,488,456);
-        g.DrawRectangle(line,0,0,515,515);
+        g.DrawLine(line,28,504,488,504);
+        g.DrawRectangle(line,0,0,515,563);
         return picture;
     }
 }

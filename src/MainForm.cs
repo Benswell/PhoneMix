@@ -33,6 +33,7 @@ internal sealed partial class MainForm : Form
         };
         bluetooth.Disconnected += reason =>
         {
+            StopBattery();
             probe.Stop();
             Selected = Phone.Select(devices, Selected?.Id ?? preferences.LastId);
             ClearVolume("连接后播放音乐，即可检测独立音量通道。");
@@ -143,11 +144,13 @@ internal sealed partial class MainForm : Form
         UpdateActions();
         UpdateShortcut();
         Probe();
+        StartBattery();
     }
 
     private void SaveOptions()
     {
-        preferences = preferences with { AutoConnect = autoConnect.Checked, HotKey = hotKey.Checked };
+        preferences = preferences with { AutoConnect = autoConnect.Checked, HotKey = hotKey.Checked,
+            RefreshBattery = batterySwitch.Checked };
         if (!preferences.Save()) Notify("设置暂时无法保存，本次使用仍然有效。");
     }
 
@@ -482,6 +485,8 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         closing = true;
+        StopBattery();
+        batteryTimer.Dispose();
         UpdateShortcut();
         probe.Dispose();
         volumeWrite.Dispose();

@@ -7,6 +7,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Bluetooth.cs;../src/CoreAudio.cs;../src/AudioPicker.cs;../src/Controls.cs;../src/LinkGuard.cs" />
+    <Compile Include="../src/Bluetooth.cs;../src/CoreAudio.cs;../src/AudioPicker.cs;../src/Controls.cs;../src/LinkGuard.cs;../src/Battery.cs" />
   </ItemGroup>
 </Project>

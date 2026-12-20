@@ -68,6 +68,7 @@ internal static class Checks
         Console.WriteLine($"{passed} matching checks passed");
         Console.WriteLine($"{ModelChecks.Run()} model and route checks passed");
         Console.WriteLine($"{ConnectionChecks.Run()} connection checks passed");
+        Console.WriteLine($"{BatteryChecks.Run()} battery checks passed");
         var first = new Phone("dev-A", "Pixel 9", Guid.NewGuid());
         var second = new Phone("dev-B", "Ｐｉｘｅｌ  9", Guid.NewGuid());
         var apple = new Phone("dev-C", "iPhone", Guid.NewGuid());

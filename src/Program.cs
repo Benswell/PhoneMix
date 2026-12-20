@@ -50,7 +50,8 @@ internal static class Native
     internal static extern bool UnregisterHotKey(IntPtr window, int id);
 }
 
-internal sealed record Preferences(string? LastId = null, bool AutoConnect = false, bool HotKey = true)
+internal sealed record Preferences(string? LastId = null, bool AutoConnect = false, bool HotKey = true,
+    bool RefreshBattery = false)
 {
     private static readonly string FileName = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneMix", "settings.json");

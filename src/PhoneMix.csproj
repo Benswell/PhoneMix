@@ -9,7 +9,7 @@
     <ApplicationIcon>PhoneMix.ico</ApplicationIcon>
     <Product>PhoneMix</Product>
     <Description>PhoneMix 手机蓝牙音频接收器</Description>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
