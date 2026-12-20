@@ -52,8 +52,22 @@ internal sealed record Phone(string Id, string Name, Guid Container)
 }
 
 // 所有状态更改在创建窗口的线程执行。退订后的排队事件由实例检查丢弃。
-internal sealed class Bluetooth(Control ui) : IDisposable
+internal sealed class Bluetooth : IDisposable
 {
+    private readonly Control ui;
+    private readonly System.Windows.Forms.Timer verify = new() { Interval = 250 };
+    private long generation;
+    internal LinkGuard Guard { get; } = new();
+    public bool Verifying => verify.Enabled;
+    public bool Ready => Connected && !Verifying;
+    public event Action? VerificationChanged;
+
+    public Bluetooth(Control ui)
+    {
+        this.ui = ui;
+        verify.Tick += (_, _) => Recheck();
+    }
+
     private DeviceWatcher? watcher;
     private AudioPlaybackConnection? connection;
     private CancellationTokenSource? pending;
@@ -106,6 +120,7 @@ internal sealed class Bluetooth(Control ui) : IDisposable
         try
         {
             action();
+            Recheck();
             DevicesChanged?.Invoke(devices.Values.Select(Phone.From)
                 .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToArray(), enumerated);
@@ -120,12 +135,7 @@ internal sealed class Bluetooth(Control ui) : IDisposable
         Update(source, () => { if (devices.TryGetValue(d.Id, out var device)) device.Update(d); });
 
     private void Removed(DeviceWatcher source, DeviceInformationUpdate d) =>
-        Update(source, () =>
-        {
-            devices.Remove(d.Id);
-            if (string.Equals(Current?.Id, d.Id, StringComparison.OrdinalIgnoreCase))
-                Close("设备已移除，请检查蓝牙或重新配对。");
-        });
+        Update(source, () => devices.Remove(d.Id));
 
     private void Completed(DeviceWatcher source, object _) => Update(source, () => enumerated = true);
     private void Stopped(DeviceWatcher source, object _) => Post(() =>
@@ -149,31 +159,56 @@ internal sealed class Bluetooth(Control ui) : IDisposable
     public async Task<bool> OpenAsync(Phone phone)
     {
         if (Current != null) return false;
+        long now = Environment.TickCount64;
+        int wait = Guard.WaitBeforeOpen(now);
+        long request = generation = Guard.Start(now);
         Current = phone;
         using var scope = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         pending = scope;
         try
         {
+            if (wait > 0) await Task.Delay(wait, scope.Token);
+            if (!Guard.Owns(request)) return false;
             var link = AudioPlaybackConnection.TryCreateFromId(phone.Id)
-                ?? throw new InvalidOperationException("设备不支持蓝牙媒体接收，请重新配对。");
+                ?? throw new InvalidOperationException("Windows 未找到手机音源，请点刷新后重试。");
             connection = link;
             link.StateChanged += StateChanged;
             await link.StartAsync().AsTask(scope.Token).WaitAsync(scope.Token);
             scope.Token.ThrowIfCancellationRequested();
-            if (pending != scope) return false;
-            var result = await link.OpenAsync().AsTask(scope.Token).WaitAsync(scope.Token);
-            if (pending != scope) return false;
+            if (!Guard.Owns(request)) return false;
+            string? error = null;
+            // StartAsync 期间手机可以先发起连接。已经打开的连接不再调用 OpenAsync。
+            if (link.State != AudioPlaybackConnectionState.Opened)
+            {
+                var result = await link.OpenAsync().AsTask(scope.Token).WaitAsync(scope.Token);
+                if (!Guard.Owns(request)) return false;
+                scope.Token.ThrowIfCancellationRequested();
+                error = result.Status switch
+                {
+                    AudioPlaybackConnectionOpenResultStatus.Success => null,
+                    AudioPlaybackConnectionOpenResultStatus.RequestTimedOut => "连接超时，请解锁手机后重试。",
+                    AudioPlaybackConnectionOpenResultStatus.DeniedBySystem => "系统拒绝连接，请检查蓝牙和设备配对。",
+                    _ => result.ExtendedError is { HResult: not 0 } ex
+                        ? $"连接失败 (0x{ex.HResult:X8})，请检查蓝牙后重试。"
+                        : "未能打开手机音频，请检查手机蓝牙后重试。"
+                };
+                if (result.Status == AudioPlaybackConnectionOpenResultStatus.DeniedBySystem)
+                {
+                    Close(error!);
+                    return false;
+                }
+            }
+            // 在同一个对象上等待状态同步，绝不循环发起蓝牙连接。
+            long until = Environment.TickCount64 + 3000;
+            while (link.State != AudioPlaybackConnectionState.Opened && Environment.TickCount64 < until)
+            {
+                await Task.Delay(100, scope.Token);
+                if (!Guard.Owns(request)) return false;
+            }
             scope.Token.ThrowIfCancellationRequested();
-            string? error = result.Status switch
+            if (link.State != AudioPlaybackConnectionState.Opened)
             {
-                AudioPlaybackConnectionOpenResultStatus.Success => null,
-                AudioPlaybackConnectionOpenResultStatus.RequestTimedOut => "连接超时，请解锁手机后重试。",
-                AudioPlaybackConnectionOpenResultStatus.DeniedBySystem => "系统拒绝连接，请检查蓝牙和设备配对。",
-                _ => $"连接失败 (0x{result.ExtendedError?.HResult ?? 0:X8})，请重新配对。"
-            };
-            if (error != null || link.State != AudioPlaybackConnectionState.Opened)
-            {
-                Close(error ?? "音频连接已关闭，请重新连接。");
+                Close(error ?? "未能建立媒体连接，请在手机上选择这台电脑后重试。");
                 return false;
             }
             pending = null;
@@ -181,7 +216,7 @@ internal sealed class Bluetooth(Control ui) : IDisposable
         }
         catch (Exception ex)
         {
-            if (pending == scope)
+            if (pending == scope && Guard.Owns(request))
                 Close(ex switch
                 {
                     OperationCanceledException => "连接超时，请确认手机在附近并已打开蓝牙。",
@@ -194,14 +229,34 @@ internal sealed class Bluetooth(Control ui) : IDisposable
 
     private void StateChanged(AudioPlaybackConnection sender, object args) => Post(() =>
     {
-        if (sender != connection || !Connected) return;
-        try { if (sender.State == AudioPlaybackConnectionState.Opened) return; }
-        catch (Exception) { /* 失效的连接也要释放 */ }
-        Close("手机已断开音频连接。");
+        if (sender == connection) Recheck();
     });
+
+    public void Recheck()
+    {
+        if (!Connected || connection == null || Current == null) return;
+        // 枚举列表短暂移除手机并不表示音频链路已关闭。有效的 Opened 始终优先。
+        bool closed = false, unavailable = false;
+        try { closed = connection.State != AudioPlaybackConnectionState.Opened; }
+        catch (Exception) { unavailable = true; }
+        bool uncertain = closed || unavailable;
+        // 交替出现 Closed 和读取异常时，连续无法确认连接的总时长也要有上限。
+        if (Guard.ConfirmLoss(generation, closed, uncertain, Environment.TickCount64))
+        {
+            Close(devices.ContainsKey(Current.Id) ? "手机音频已断开，点「连接音频」再试。" :
+                "手机音源已离线，请检查蓝牙后点「刷新」。");
+            return;
+        }
+        if (uncertain == Verifying) return;
+        verify.Enabled = uncertain;
+        Guard.ClearSignal();
+        VerificationChanged?.Invoke();
+    }
 
     public void Close(string reason = "已断开，你可以随时重新连接。")
     {
+        if (!Guard.Stop(generation, Environment.TickCount64)) return;
+        verify.Stop();
         var old = connection;
         var operation = pending;
         pending = null;
@@ -221,5 +276,6 @@ internal sealed class Bluetooth(Control ui) : IDisposable
         Disconnected = null;
         try { StopScan(); } catch (Exception) { }
         Close();
+        verify.Dispose();
     }
 }

@@ -92,7 +92,7 @@ internal sealed partial class MainForm
         Caption(badge,39,78,220,31,"●  未连接",small,Muted);
         ButtonAt(phones,42,111,284,44,"选择手机",Glyph.Down,Color.Transparent,Ink,Face(16,true),(_,_)=>ShowPhones(),"选择已配对的手机");
         ButtonAt(connect,343,112,130,42,"连接音频",Glyph.Bluetooth,Accent,Surface,action,async (_,_)=>await ToggleAsync());
-        ButtonAt(refresh,401,77,80,32,"刷新",Glyph.Refresh,Color.Transparent,Muted,small,(_,_)=>Scan(),"刷新设备列表");
+        ButtonAt(refresh,401,77,80,32,"刷新",Glyph.Refresh,Color.Transparent,Muted,small,async (_,_)=>await RefreshAsync(),"刷新设备列表");
         Caption(hint,39,161,437,33,"正在查找已配对的手机…",small,Muted);
 
         Caption(new(),39,236,106,28,"手机音量",section,Ink);

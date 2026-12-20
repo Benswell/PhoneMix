@@ -18,14 +18,23 @@ internal sealed partial class MainForm : Form
     private Phone? Selected { get; set; }
     private string? scanPreference;
 
-    public MainForm()
+    public MainForm(bool connectOnce = false)
     {
         bluetooth = new(this);
         BuildView();
         bluetooth.DevicesChanged += DevicesChanged;
+        bluetooth.VerificationChanged += () =>
+        {
+            if (closing) return;
+            probe.Stop();
+            volumeWrite.Stop();
+            UpdateActions();
+            if (bluetooth.Ready) Probe();
+        };
         bluetooth.Disconnected += reason =>
         {
             probe.Stop();
+            Selected = Phone.Select(devices, Selected?.Id ?? preferences.LastId);
             ClearVolume("连接后播放音乐，即可检测独立音量通道。");
             Info(reason);
             UpdateShortcut();
@@ -37,7 +46,7 @@ internal sealed partial class MainForm : Form
         volumeWrite.Tick += (_, _) => CommitLevel();
         Shown += (_, _) =>
         {
-            startup = preferences.AutoConnect && !ModifierKeys.HasFlag(Keys.Shift);
+            startup = (connectOnce || preferences.AutoConnect) && !ModifierKeys.HasFlag(Keys.Shift);
             UpdateOutput();
             Scan();
         };
@@ -45,10 +54,27 @@ internal sealed partial class MainForm : Form
         {
             if (closing) return;
             UpdateOutput();
-            if (bluetooth.Connected && !choosing) Probe();
+            if (bluetooth.Ready && !choosing) Probe();
         };
         ClearVolume(route.Text);
         UpdateActions();
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (closing || choosing) return;
+        if (bluetooth.Current is not { } phone) { Scan(); return; }
+        if (!bluetooth.Ready) return;
+        // 只重连刚才的设备。即使列表重排，也不允许改连另一台手机。
+        var same = devices.FirstOrDefault(p => p.HasId(phone.Id));
+        if (same == null)
+        {
+            Info("设备列表中暂时没有这台手机，已保留当前音频连接。");
+            return;
+        }
+        bluetooth.Close("正在重新连接同一台手机…");
+        Selected = same;
+        await ToggleAsync();
     }
 
     private void Scan()
@@ -68,7 +94,7 @@ internal sealed partial class MainForm : Form
     private void ScanFailed(string message)
     {
         scanning = startup = false;
-        Info(message);
+        if (bluetooth.Current == null) Info(message);
         UpdateActions();
     }
 
@@ -79,7 +105,9 @@ internal sealed partial class MainForm : Form
         bool wasEmpty = this.devices.Length == 0;
         string? wanted = bluetooth.Current?.Id ?? (scanning ? scanPreference : Selected?.Id) ?? preferences.LastId;
         this.devices = devices;
-        Selected = Phone.Select(devices, wanted);
+        Selected = bluetooth.Current is { } current
+            ? devices.FirstOrDefault(p => p.HasId(current.Id)) ?? current
+            : Phone.Select(devices, wanted);
         bool finished = complete && scanning;
         scanning = !complete;
         UpdateActions();
@@ -111,7 +139,6 @@ internal sealed partial class MainForm : Form
         if (!await request || closing || bluetooth.Current != phone || !bluetooth.Connected) return;
         preferences = preferences with { LastId = phone.Id };
         SaveOptions();
-        Info("请在手机上播放音乐。若无声，检查媒体输出是否选中电脑。");
         attempts = 0;
         UpdateActions();
         UpdateShortcut();
@@ -132,19 +159,46 @@ internal sealed partial class MainForm : Form
         phones.AccessibleName = phones.Text;
         tips.SetToolTip(phones, phones.Text);
         phones.Enabled = !busy && !scanning && Selected != null;
-        refresh.Enabled = !busy;
+        refresh.Enabled = !choosing && (!busy || bluetooth.Ready);
+        refresh.Text = live ? "重连" : "刷新";
+        refresh.AccessibleName = live ? "断开并重新连接这台手机" : "刷新设备列表";
+        tips.SetToolTip(refresh, refresh.AccessibleName);
         connect.Enabled = busy || phones.Enabled;
         connect.Text = live ? "断开音频" : busy ? "取消连接" : "连接音频";
         connect.Fill = live ? Raised : Accent;
         connect.ForeColor = live ? Ink : Surface;
         connect.AccessibleName = connect.Text;
-        choose.Enabled = live && !choosing;
-        string status = live ? "已连接" : busy ? "连接中" : scanning ? "搜索中" : "未连接";
-        badge.Text = "●  " + status;
-        badge.ForeColor = live ? Accent : Muted;
+        choose.Enabled = bluetooth.Ready && !choosing;
+        slider.Enabled = mute.Enabled = trayMute.Enabled = choose.Enabled && target != null;
         trayConnect.Text = connect.Text;
-        trayConnect.Enabled = connect.Enabled;
-        tray.Text = "PhoneMix · " + status + (live && target != null && state.Muted ? " · 已静音" : "");
+        trayConnect.Enabled = connect.Enabled && !choosing;
+        UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        bool live = bluetooth.Connected;
+        string status = live
+            ? bluetooth.Guard.Status(bluetooth.Verifying, target != null, state, Visible, Environment.TickCount64)
+            : bluetooth.Current != null ? "连接中" : scanning ? "搜索中" : "未连接";
+        string caption = "●  " + status;
+        if (badge.Text != caption)
+        {
+            badge.Text = caption;
+            badge.ForeColor = status == "正在接收音频" ? Accent :
+                live || bluetooth.Current != null ? Color.FromArgb(244, 193, 112) : Muted;
+            tray.Text = "PhoneMix · " + status;
+        }
+        if (!live) return;
+        Info(status switch
+        {
+            "正在确认连接" => "连接有波动，正在确认。请稍等，无需反复点击。",
+            "正在接收音频" => "电脑已收到手机声音。耳机没声音时，请检查下方输出。",
+            "已连接 · 已静音" => "手机声音已静音，点「恢复声音」即可。",
+            "已连接 · 音量为零" => "手机通道音量为零，请向右拖动音量条。",
+            "已连接 · 通道就绪" => "通道已就绪，暂未检测到声音。请在手机上播放。",
+            _ => "在 iPhone 控制中心或手机媒体输出中选这台电脑，再播放。"
+        });
     }
 
     private void UpdateShortcut()
@@ -197,9 +251,16 @@ internal sealed partial class MainForm : Form
     private void Probe()
     {
         probe.Stop();
-        if (closing || choosing || !bluetooth.Connected || bluetooth.Current is not { } phone) return;
+        if (closing || choosing || !bluetooth.Ready) return;
+        bluetooth.Recheck();
+        if (!bluetooth.Ready || bluetooth.Current is not { } phone) return;
         try
         {
+            if (target != null && !volumeWrite.Enabled && !slider.Capture)
+            {
+                try { InspectChannel(target); }
+                catch (Exception) { ClearVolume("手机通道已变化，正在重新检测。"); }
+            }
             if (target == null)
             {
                 var latest = devices.FirstOrDefault(p => p.HasId(phone.Id)) ?? phone;
@@ -209,49 +270,52 @@ internal sealed partial class MainForm : Form
                 {
                     try
                     {
-                        var initial = CoreAudio.Access(candidate);
-                        target = candidate;
-                        ShowVolume(initial);
+                        InspectChannel(candidate);
                         attempts = 0;
                         break;
                     }
                     catch (Exception) { options.Remove(candidate); }
                 }
                 if (target == null)
-                    ClearVolume(attempts < 4 ? "请在手机播放音乐，正在检测独立音量通道…" :
-                        "未识别通道。请点「选择通道」或用手机音量键。");
-            }
-            else
-            {
-                if (!volumeWrite.Enabled && !slider.Capture)
-                    ShowVolume(CoreAudio.Access(target));
-                attempts = 0;
+                    ClearVolume(attempts < 4 ? "播放后将自动识别手机音量通道。" :
+                        "已在播放？点「选择通道」或用手机音量键。");
             }
         }
         catch (Exception) { ClearVolume("音频通道不可用，请在播放时点「选择通道」。"); }
         ScheduleProbe();
     }
 
+    private void InspectChannel(AudioTarget candidate)
+    {
+        var (volume, peak) = CoreAudio.Inspect(candidate);
+        bool changed = candidate != target;
+        if (changed) bluetooth.Guard.ClearSignal();
+        target = candidate;
+        bluetooth.Guard.Sample(peak is null ? null : peak > 0.00001f, Environment.TickCount64);
+        if (changed || volume != state || slider.Value != volume.Level) ShowVolume(volume);
+        else UpdateStatus();
+    }
+
     private void ScheduleProbe()
     {
         probe.Stop();
-        if (closing || !bluetooth.Connected || choosing) return;
+        if (closing || !bluetooth.Ready || choosing) return;
         if (target != null)
         {
             if (!Visible) return;
-            probe.Interval = 3000;
+            probe.Interval = 850;
         }
         else
         {
-            probe.Interval = Math.Min(1000 << Math.Clamp(attempts - 3, 0, 5), Visible ? 8000 : 30000);
-            attempts = Math.Min(6, attempts + 1);
+            probe.Interval = Math.Min(1000 << Math.Clamp(attempts - 3, 0, 5), Visible ? 2000 : 30000);
+            attempts = Math.Min(8, attempts + 1);
         }
         probe.Start();
     }
 
     private void SelectChannel()
     {
-        if (choosing || bluetooth.Current is not { } phone || !bluetooth.Connected) return;
+        if (choosing || bluetooth.Current is not { } phone || !bluetooth.Ready) return;
         choosing = true;
         probe.Stop();
         CommitLevel();
@@ -261,11 +325,9 @@ internal sealed partial class MainForm : Form
             var choices = CoreAudio.Discover().Where(AudioPicker.CanChoose)
                 .OrderByDescending(t => AudioPicker.IsSink(t.Name)).ToArray();
             var selected = AudioPicker.Choose(this, choices, target);
-            if (selected != null && ReferenceEquals(phone, bluetooth.Current) && bluetooth.Connected)
+            if (selected != null && ReferenceEquals(phone, bluetooth.Current) && bluetooth.Ready)
             {
-                var value = CoreAudio.Access(selected);
-                target = selected;
-                ShowVolume(value);
+                InspectChannel(selected);
             }
         }
         catch (Exception) { ClearVolume("选择失败，请确认手机正在播放并重新检测。"); }
@@ -291,13 +353,18 @@ internal sealed partial class MainForm : Form
         trayMute.Text = value.Muted ? "恢复手机声音" : "手机静音";
         route.Text = (value.Muted ? "已静音  ·  " : "") + (string.IsNullOrWhiteSpace(target.Name) ? "PhoneMix" : target.Name);
         tips.SetToolTip(route, AudioPicker.Describe(target));
+        UpdateOutput();
         UpdateActions();
     }
 
     private void ClearVolume(string message)
     {
         volumeWrite.Stop();
+        if (target == null && route.Text == message && !slider.Enabled) { UpdateStatus(); return; }
+        bool hadTarget = target != null;
         target = null;
+        bluetooth.Guard.ClearSignal();
+        if (hadTarget) UpdateOutput();
         slider.Enabled = mute.Enabled = trayMute.Enabled = false;
         slider.Value = 0;
         amount.Text = "—";
@@ -314,7 +381,7 @@ internal sealed partial class MainForm : Form
 
     private void QueueLevel()
     {
-        if (target == null) return;
+        if (target == null || !bluetooth.Ready) return;
         amount.Text = $"{slider.Value}%";
         if (!volumeWrite.Enabled) volumeWrite.Start();
     }
@@ -328,7 +395,7 @@ internal sealed partial class MainForm : Form
 
     private void ToggleMute()
     {
-        if (choosing || !bluetooth.Connected) return;
+        if (choosing || !bluetooth.Ready) return;
         CommitLevel();
         // 手机暂停、来电或切换输出后，旧会话可能已消失。只在写入前尝试重新识别。
         if (target != null && !Visible)
@@ -347,7 +414,7 @@ internal sealed partial class MainForm : Form
 
     private void ChangeVolume(int? level, bool toggle)
     {
-        if (target == null || !bluetooth.Connected) return;
+        if (target == null || !bluetooth.Ready) return;
         try { ShowVolume(CoreAudio.Access(target, level, toggle)); }
         catch (Exception)
         {
@@ -360,16 +427,18 @@ internal sealed partial class MainForm : Form
 
     private void UpdateOutput()
     {
+        bool actual = target is { SessionId: not null, DeviceName.Length: > 0 };
         string name;
-        try { name = CoreAudio.DefaultOutput(); }
+        try { name = actual ? target!.DeviceName : CoreAudio.DefaultOutput(); }
         catch (Exception) { name = ""; }
         string shortName = name.Split(" (", StringSplitOptions.None)[0];
-        output.Text = "默认输出  ·  " + (shortName.Length == 0 ? "未检测到" : shortName);
-        tips.SetToolTip(output, name + "\n切换耳机后若仍无声，请断开手机再连接。");
+        output.Text = (actual ? "手机输出  ·  " : "默认输出  ·  ") + (shortName.Length == 0 ? "未检测到" : shortName);
+        tips.SetToolTip(output, name + "\n请在声音设置中选择耳机，必要时点右上角「重连」。");
     }
 
     private void Info(string text)
     {
+        if (hint.Text == text) return;
         hint.Text = text;
         tips.SetToolTip(hint, text);
     }
@@ -402,7 +471,12 @@ internal sealed partial class MainForm : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (!closing && !Visible && target != null) probe.Stop();
+        if (!closing && !Visible && target != null)
+        {
+            probe.Stop();
+            bluetooth.Guard.ClearSignal();
+            UpdateStatus();
+        }
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

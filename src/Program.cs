@@ -6,7 +6,7 @@ namespace PhoneMix;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
@@ -24,7 +24,7 @@ internal static class Program
         }
         try
         {
-            using var window = new MainForm();
+            using var window = new MainForm(args.Contains("--connect-last"));
             Application.Run(window);
         }
         catch (Exception error)

@@ -66,9 +66,17 @@ internal static class CoreAudio
         return result;
     }
 
-    public static VolumeState Access(AudioTarget target, int? level = null, bool toggleMute = false)
+    public static VolumeState Access(AudioTarget target, int? level = null, bool toggleMute = false) =>
+        AccessCore(target, level, toggleMute, inspect: false).State;
+
+    // 峰值仅表示上一个设备周期的采样结果。读不到电平或暂时静音均不能据此判定断开。
+    public static (VolumeState State, float? Peak) Inspect(AudioTarget target) =>
+        AccessCore(target, null, false, inspect: true);
+
+    private static (VolumeState State, float? Peak) AccessCore(
+        AudioTarget target, int? level, bool toggleMute, bool inspect)
     {
-        if ((level.HasValue || toggleMute) && !AudioPicker.CanChoose(target))
+        if ((inspect || level.HasValue || toggleMute) && !AudioPicker.CanChoose(target))
             throw new InvalidOperationException("该通道不是可选择的手机音源。");
         try
         {
@@ -101,7 +109,8 @@ internal static class CoreAudio
                 }
                 volume.GetMasterVolumeLevelScalar(out float value);
                 volume.GetMute(out int muted);
-                return ToState(value, muted);
+                float? peak = inspect && AudioPicker.IsSink(name) ? CapturePeak(device) : null;
+                return (ToState(value, muted), peak);
             }
 
             if (flow == Render && target.SessionId is not null)
@@ -118,7 +127,8 @@ internal static class CoreAudio
                     }
                     volume.GetMasterVolume(out float value);
                     volume.GetMute(out int muted);
-                    return ToState(value, muted);
+                    // 只查询所选播放会话，不在输出设备上激活总电平表。
+                    return (ToState(value, muted), inspect ? ReadPeak(session) : null);
                 }
             }
             throw new InvalidOperationException("未找到原音频会话，请在手机播放时重新检测。");
@@ -126,6 +136,33 @@ internal static class CoreAudio
         catch (COMException ex)
         {
             throw new InvalidOperationException($"无法访问音频通道，请重新检测 (0x{ex.HResult:X8})。", ex);
+        }
+    }
+
+    private static float? CapturePeak(IMMDevice input)
+    {
+        try
+        {
+            var iid = typeof(IAudioMeterInformation).GUID;
+            input.Activate(ref iid, ClsctxAll, 0, out var raw);
+            using var meter = new Lease(raw);
+            return ReadPeak(raw);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException
+            or NotSupportedException or InvalidComObjectException) { return null; }
+    }
+
+    private static float? ReadPeak(object source)
+    {
+        try
+        {
+            if (source is not IAudioMeterInformation meter || meter.GetPeakValue(out float peak) != 0)
+                return null;
+            return peak is >= 0f and <= 1f ? peak : null;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or InvalidComObjectException)
+        {
+            return null;
         }
     }
 
@@ -290,6 +327,12 @@ internal static class CoreAudio
         void GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
         void GetProcessId(out uint pid);
         [PreserveSig] int IsSystemSoundsSession();
+    }
+
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
     }
 
     [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
