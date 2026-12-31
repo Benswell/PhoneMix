@@ -9,6 +9,7 @@ internal sealed partial class MainForm : Form
     private Preferences preferences = Preferences.Load();
     private readonly Bluetooth bluetooth;
     private readonly Timer probe = new() { Interval = 1200 };
+    private readonly Timer scanTimeout = new() { Interval = 12000 };
     private readonly Timer volumeWrite = new() { Interval = 75 };
     private bool startup, scanning, registered, closing, choosing;
     private string shortcut = "Ctrl + Shift + F9";
@@ -18,7 +19,7 @@ internal sealed partial class MainForm : Form
     private Phone? Selected { get; set; }
     private string? scanPreference;
 
-    public MainForm(bool connectOnce = false)
+    public MainForm(bool connectOnce = false, bool classic = false)
     {
         bluetooth = new(this);
         BuildView();
@@ -43,8 +44,16 @@ internal sealed partial class MainForm : Form
             if (!Visible) Notify(reason);
         };
         bluetooth.ScanFailed += ScanFailed;
+        scanTimeout.Tick += (_, _) =>
+        {
+            scanTimeout.Stop();
+            if (closing || !scanning || bluetooth.Current != null) return;
+            // Retire the watcher so late callbacks cannot repopulate a timed-out scan.
+            ScanFailed("扫描超时，请检查电脑蓝牙是否开启，然后点「刷新」。");
+        };
         probe.Tick += (_, _) => Probe();
         volumeWrite.Tick += (_, _) => CommitLevel();
+        if (!classic) Load += (_, _) => OpenAssistant();
         Shown += (_, _) =>
         {
             startup = (connectOnce || preferences.AutoConnect) && !ModifierKeys.HasFlag(Keys.Shift);
@@ -80,9 +89,10 @@ internal sealed partial class MainForm : Form
 
     private void Scan()
     {
-        if (bluetooth.Current != null || closing) return;
+        if (bluetooth.Current != null || closing || scanning) return;
         revision++;
-        if (!scanning) scanPreference = Selected?.Id ?? preferences.LastId;
+        scanTimeout.Start();
+        scanPreference = Selected?.Id ?? preferences.LastId;
         devices = [];
         Selected = null;
         scanning = true;
@@ -94,6 +104,15 @@ internal sealed partial class MainForm : Form
 
     private void ScanFailed(string message)
     {
+        if (closing) return;
+        revision++;
+        if (scanning)
+        {
+            bluetooth.CancelScan();
+            devices = [];
+            Selected = null;
+        }
+        scanTimeout.Stop();
         scanning = startup = false;
         if (bluetooth.Current == null) Info(message);
         UpdateActions();
@@ -109,6 +128,8 @@ internal sealed partial class MainForm : Form
         Selected = bluetooth.Current is { } current
             ? devices.FirstOrDefault(p => p.HasId(current.Id)) ?? current
             : Phone.Select(devices, wanted);
+        if (complete) scanTimeout.Stop();
+        else if (!scanTimeout.Enabled) scanTimeout.Start();
         bool finished = complete && scanning;
         scanning = !complete;
         UpdateActions();
@@ -162,7 +183,7 @@ internal sealed partial class MainForm : Form
         phones.AccessibleName = phones.Text;
         tips.SetToolTip(phones, phones.Text);
         phones.Enabled = !busy && !scanning && Selected != null;
-        refresh.Enabled = !choosing && (!busy || bluetooth.Ready);
+        refresh.Enabled = !choosing && !scanning && (!busy || bluetooth.Ready);
         refresh.Text = live ? "重连" : "刷新";
         refresh.AccessibleName = live ? "断开并重新连接这台手机" : "刷新设备列表";
         tips.SetToolTip(refresh, refresh.AccessibleName);
@@ -243,11 +264,11 @@ internal sealed partial class MainForm : Form
             return;
         }
         base.WndProc(ref m);
-        if (m.Msg == 0x84 && m.Result == 1) // WM_NCHITTEST，允许拖动标题栏
+        if (assistant == null && m.Msg == 0x84 && m.Result == 1) // WM_NCHITTEST，允许拖动标题栏
         {
             int xy = unchecked((int)(long)m.LParam);
             var pt = PointToClient(new Point((short)xy, (short)(xy >> 16)));
-            if (pt.Y < LogicalToDeviceUnits(62) && pt.X < LogicalToDeviceUnits(282)) m.Result = 2;
+            if (pt.Y < LogicalToDeviceUnits(62) && pt.X < LogicalToDeviceUnits(183)) m.Result = 2;
         }
     }
 
@@ -474,6 +495,7 @@ internal sealed partial class MainForm : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
+        if (!closing && Visible) assistant?.Sync();
         if (!closing && !Visible && target != null)
         {
             probe.Stop();
@@ -485,6 +507,8 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         closing = true;
+        scanTimeout.Dispose();
+        assistant?.Dispose();
         StopBattery();
         batteryTimer.Dispose();
         UpdateShortcut();

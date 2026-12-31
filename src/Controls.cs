@@ -170,16 +170,20 @@ internal sealed class VolumeBar : Control
         if (Capture && e.Button == MouseButtons.Left) At(e.X);
     }
     protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); Capture = false; }
-    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down
-        || base.IsInputKey(keyData);
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down
+            or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown || base.IsInputKey(keyData);
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        Set(e.KeyCode switch
+        if (e.Control || e.Alt || e.Handled) return;
+        int step = e.Shift ? 5 : 1;
+        int? next = e.KeyCode switch
         {
-            Keys.Left or Keys.Down => Value - 1, Keys.Right or Keys.Up => Value + 1,
-            Keys.Home => 0, Keys.End => 100, Keys.PageUp => Value + 5, Keys.PageDown => Value - 5, _ => Value
-        });
+            Keys.Left or Keys.Down => Value - step, Keys.Right or Keys.Up => Value + step,
+            Keys.Home => 0, Keys.End => 100, Keys.PageUp => Value + 5, Keys.PageDown => Value - 5, _ => null
+        };
+        if (next.HasValue) { Set(next.Value); e.SuppressKeyPress = true; }
     }
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }

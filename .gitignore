@@ -21,3 +21,5 @@ settings.json
 *.zip
 Thumbs.db
 Desktop.ini
+
+/ui/node_modules/

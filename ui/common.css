@@ -1,0 +1,4 @@
+.desk-float{font:12px/1.5 "Microsoft YaHei UI",sans-serif;max-width:min(280px,90vw);pointer-events:none;padding:7px 11px;border:1px solid #465466;border-radius:7px;color:#ecf2fa;background:#202a38;box-shadow:0 5px 20px #0004;z-index:2147483000}
+[data-sonner-toaster] [data-button]{white-space:nowrap}
+number-flow-react{font-variant-numeric:tabular-nums;font-family:"Segoe UI",sans-serif}
+@media(prefers-reduced-motion:reduce){.desk-app *,.desk-app *:before,.desk-app *:after,[data-sonner-toaster] *{transition-duration:.01ms!important;animation-duration:.01ms!important;scroll-behavior:auto!important}}

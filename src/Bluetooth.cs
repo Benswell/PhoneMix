@@ -100,6 +100,12 @@ internal sealed class Bluetooth : IDisposable
         source.Start();
     }
 
+    public void CancelScan()
+    {
+        try { StopScan(); }
+        catch (Exception) { /* StopScan invalidates the watcher before requesting WinRT shutdown. */ }
+    }
+
     private void StopScan()
     {
         var old = watcher;
@@ -153,7 +159,7 @@ internal sealed class Bluetooth : IDisposable
                 return "电脑蓝牙已关闭。请打开蓝牙，再与手机配对。";
         }
         catch (Exception) { /* 无法读取开关时仍可使用配对指引 */ }
-        return "在手机上打开蓝牙设置，再点上方「配对新设备」。";
+        return "在手机上打开蓝牙设置，再点「配对新设备」。";
     }
 
     public async Task<bool> OpenAsync(Phone phone)

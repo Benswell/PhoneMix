@@ -15,6 +15,11 @@ internal static class Program
             return;
         }
 
+        if (args.Contains("--check-assistant"))
+        {
+            Environment.ExitCode = ConnectionAssistant.CheckOffline();
+            return;
+        }
         using var instance = new Mutex(true, @"Local\PhoneMix.66b3ddc7-91c5-4a6d-a4c7-22759b400fa1", out bool first);
         if (!first)
         {
@@ -24,7 +29,7 @@ internal static class Program
         }
         try
         {
-            using var window = new MainForm(args.Contains("--connect-last"));
+            using var window = new MainForm(args.Contains("--connect-last"), args.Contains("--classic"));
             Application.Run(window);
         }
         catch (Exception error)

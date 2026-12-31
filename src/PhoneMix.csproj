@@ -9,12 +9,20 @@
     <ApplicationIcon>PhoneMix.ico</ApplicationIcon>
     <Product>PhoneMix</Product>
     <Description>PhoneMix 手机蓝牙音频接收器</Description>
-    <Version>1.2.0</Version>
+    <Version>1.4.0</Version>
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+    <EmbeddedResource Include="../ui/panel.html" LogicalName="Assistant.html" />
     <EmbeddedResource Include="PhoneMix.ico" LogicalName="PhoneMix.ico" />
   </ItemGroup>
+  <!-- The package also adds a WPF reference. This WinForms build does not use WindowsBase. -->
+  <Target Name="UseWebViewWinFormsOnly" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.FileName)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>

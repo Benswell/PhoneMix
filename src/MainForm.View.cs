@@ -85,6 +85,7 @@ internal sealed partial class MainForm
             Place(b,x,y,w,h,text);
         }
 
+        ButtonAt(new(),183,15,95,34,"完整模式",Glyph.None,Pale,Accent,small,(_,_)=>OpenAssistant(),"完整模式 · Ctrl + K");
         ButtonAt(new(),282,15,122,34,"配对新设备",Glyph.Plus,Color.Transparent,Muted,small,(_,_)=>Settings("bluetooth"));
         ButtonAt(new(),418,14,36,36,"",Glyph.Minimize,Color.Transparent,Ink,Font,(_,_)=>WindowState=FormWindowState.Minimized,"收起到托盘");
         ButtonAt(new(),460,14,36,36,"",Glyph.Exit,Color.Transparent,Ink,Font,(_,_)=>Close(),"退出 PhoneMix");
@@ -100,6 +101,8 @@ internal sealed partial class MainForm
         amount.TextAlign = ContentAlignment.MiddleRight;
         ButtonAt(mute,365,253,108,40,"静音",Glyph.Silence,Raised,Ink,regular,(_,_)=>ToggleMute());
         slider.AccessibleName = "手机音量百分比";
+        slider.AccessibleDescription = "方向键微调 1%，按住 Shift 调整 5%。";
+        tips.SetToolTip(slider, "方向键微调 1%，按住 Shift 调整 5%。");
         slider.Scroll += (_,_)=>QueueLevel();
         Place(slider,35,266,321,32,"");
         Caption(route,39,298,332,31,"播放手机音频后可单独调整音量。",small,Muted);
@@ -134,6 +137,8 @@ internal sealed partial class MainForm
             strip.Padding = new Padding(5);
         }
         menu.Items.Add("打开 PhoneMix",null,(_,_)=>RestoreWindow());
+        menu.Items.Add("完整模式",null,(_,_)=>{ RestoreWindow(); OpenAssistant(); });
+        menu.Items.Add("精简模式",null,(_,_)=>{ RestoreWindow(); ShowClassic(); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(trayConnect);
         trayConnect.Click += async (_,_)=>await ToggleAsync();
